@@ -145,3 +145,11 @@ I use `cidr_ipv4` only for the outside world: `0.0.0.0/0` for ports 80 and 8080 
 **Notes:**
 - The bucket is created by hand because Terraform cannot store its state in a bucket that it has not created yet, so `terraform destroy` does not delete it.
 - A backend block cannot use variables, so the bucket name is written in directly.
+
+### Redis answered DENIED (protected mode)
+
+Redis listened on the private IP, but `redis-cli -h` from the web-server got `DENIED Redis is running in protected mode`. By default Redis accepts only loopback connections when it has no password. The apps have no Redis password variable and I may not change the code, so I set `protected-mode no` in `/etc/redis/redis.conf` and restarted it. It is safe here because the server has no public IP and the security group allows 6379 only from the web and worker groups.
+
+## Database login decision
+
+I kept the user `postgres` and the database `postgres` (both apps default to them), but I replaced the weak default password with a strong one set interactively with `\password postgres`, so it is not in shell history or in git. The password is stored in a file outside the repository, and it will reach the services through a systemd `EnvironmentFile` that only the service user can read. A dedicated user and database (for example `voting` and `votes`) would be better, because the apps would not use the superuser, so I will mention it as an improvement.
