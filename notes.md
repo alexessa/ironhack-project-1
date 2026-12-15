@@ -19,10 +19,6 @@ This would be the DB name and password of the current
 
 The choice taken between the ```/etc/hosts``` vs ```systemd Environment=``` would be the systemd choice since each service gets to keep its own settings in its unit file and it makes it easier for me to see this in git.
 
-## Design decision: three servers
-
-I kept Redis and PostgreSQL together on one data-server because a service is not a server, and one private machine for both data stores keeps the project smaller, cheaper and simpler to deploy and secure. In production I would separate them, because Redis needs memory and PostgreSQL needs disk, and a failure or heavy load on one would not affect the other.
-
 ## Firewall rules (one security group per server, rules point at security groups)
 
 - web-server: ports 80 and 8080 from anywhere, port 22 from my IP only (/32).
@@ -132,3 +128,20 @@ Why I chose it instead of `cidr_ipv4` for traffic between my own servers:
 - The project requires it: rules point at other security groups, never at CIDR blocks.
 
 I use `cidr_ipv4` only for the outside world: `0.0.0.0/0` for ports 80 and 8080 on the web-server, and my own `/32` for SSH to the web-server. One rule uses either `referenced_security_group_id` or `cidr_ipv4`, not both.
+
+## Remote state in S3 with versioning and locking
+
+**What I did:** I created the bucket `votingapp-tfstate-<handle>-<account id>` by hand with the AWS CLI, turned on versioning, blocked public access and tagged it. Then I added a `backend "s3"` block (in `providers.tf`) with `encrypt = true` and `use_lockfile = true`, and moved the local state with `terraform init -migrate-state`.
+
+**Why remote state and not a local file:**
+- The state is not tied to one laptop. Anyone in the group (or me on another machine) uses the same state, so there are not two different infrastructures.
+- The state contains secrets (for example the private key), so it belongs in a private, encrypted bucket and never in git.
+- It survives if my laptop breaks or the folder is deleted.
+
+**Why versioning:** every `apply` writes a new version of the state object. If a bad apply or a mistake damages the state, I can restore an older version (as I did in the state lab) with `list-object-versions`, `get-object --version-id` and `put-object`.
+
+**Why `use_lockfile = true`:** while Terraform runs, it writes a `terraform.tfstate.tflock` object next to the state. A second `apply` at the same time fails with "Error acquiring the state lock", so two runs cannot write the state together and corrupt it. It needs no DynamoDB table (Terraform 1.10 or newer).
+
+**Notes:**
+- The bucket is created by hand because Terraform cannot store its state in a bucket that it has not created yet, so `terraform destroy` does not delete it.
+- A backend block cannot use variables, so the bucket name is written in directly.
