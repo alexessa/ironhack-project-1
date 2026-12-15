@@ -32,3 +32,63 @@ I kept Redis and PostgreSQL together on one data-server because a service is not
 - web-server: t3.micro. vote and result are two small web apps. If it swaps, I resize it.
 - data-server: t3.micro. Redis and PostgreSQL are light for a demo with a few votes.
 - worker-server: t3.small (or t3.medium if the .NET build runs out of memory). It is the hungriest step of the project.
+
+## Application for Terraform
+
+### SSH key pair with Terraform
+- I created the key pair in `keypair.tf` with three resources: `tls_private_key` (generates the key), `aws_key_pair` (uploads the public key to AWS as `votingapp-mark`) and `local_sensitive_file` (writes the private key to `votingapp.pem` in the root of the repository).
+- The file path is `"${path.module}/../votingapp.pem"`. `path.module` is the `terraform/` folder, `..` goes one folder up to the repository root, so it works wherever I run Terraform from.
+- The file permission is `0600` because SSH refuses a private key that other users can read.
+- The `.pem` is created by `terraform apply`, not by `plan`. I checked with `ls -l ../votingapp.pem` and `git status` that it exists and is not tracked by git.
+- All three servers will use this one key pair (`key_name = aws_key_pair.votingapp.key_name`).
+
+### Security group for the web-server (`security.tf`)
+- I created one security group, `votingapp-web`, in the VPC, and wrote each rule as its own resource (`aws_vpc_security_group_ingress_rule` and `aws_vpc_security_group_egress_rule`).
+- Inbound rules: port 80 (vote) and port 8080 (result) from `0.0.0.0/0`, and port 22 (SSH) only from my IP (`var.my_ip_cidr`, a `/32`). SSH is never open to the world.
+- Outbound rule: all traffic allowed, so the server can download packages.
+- A security group is stateful, so the replies to allowed inbound traffic are allowed automatically. It only has allow rules, no deny rules.
+- `my_ip_cidr` has no default, a validation block, and its value comes from `TF_VAR_my_ip_cidr`, so my IP is not written in any file in git. If my network changes and SSH times out, I update the variable and run `terraform apply` again.
+- The data-server and worker-server groups come later. Their rules will point at other security groups (for example, the data-server allows 6379 and 5432 from the web and worker groups), not at CIDR blocks.
+
+### part 1: web-server (`servers.tf`)
+- I created the first server, `aws_instance.web`, tagged `Name = web-server`. The worker-server and data-server come later, when the private subnets and the NAT Gateway exist.
+- The image is not hardcoded. A data source finds the newest Ubuntu 24.04 image (owner Canonical, `most_recent = true`), and the instance uses `data.aws_ami.ubuntu.id`. I use Ubuntu because the project uses the `ubuntu` user and `apt`, while Amazon Linux uses `ec2-user` and `dnf`.
+- Instance type is `t3.micro`. vote and result are two small web apps, and I resize if it swaps.
+- It sits in the public subnet, which gives it a public IP, and it uses the `votingapp-web` security group.
+- `key_name` uses the key pair from `keypair.tf`, which all three servers will share.
+- `http_tokens = "required"` makes IMDSv2 mandatory, so a request needs a session token and a simple SSRF cannot read the instance credentials, this is just to be secured on a minor end.
+- `depends_on = [aws_route_table_association.public]` makes sure the route to the internet exists before the server boots.
+- I added the output `web_public_ip`, and I connect with `ssh -i ../votingapp.pem ubuntu@$(terraform output -raw web_public_ip)`.
+- If Canonical publishes a newer image, `terraform plan` may want to replace the server, because the `ami` changes, I have to note this so maybe I will put a lifecycle point in the aws_instance block (future considerations)
+
+### t3.micro not supported in us-east-1e
+
+**What went wrong:** `terraform apply` failed while creating the web-server with `Unsupported: Your requested instance type (t3.micro) is not supported in your requested Availability Zone (us-east-1e)`.
+
+**Why:** I had not set an `availability_zone` on the public subnet, so AWS picked one for me (`us-east-1e`), and that zone does not offer `t3.micro`. Not every instance type exists in every zone.
+
+**How I fixed it:** I added a data source for the available zones and set the zone on the subnet myself:
+
+    data "aws_availability_zones" "available" { state = "available" }
+    availability_zone = data.aws_availability_zones.available.names[0]
+
+Changing the zone made Terraform replace the subnet and its route table association (`must be replaced`), which was fine because nothing important lived there yet. Then `terraform apply` worked.
+
+**What I learned:** always choose the availability zone explicitly, and read the plan for `must be replaced` before applying. I will also put the private subnets in zones that support my instance types.
+
+### SSH to the web-server timed out
+
+**What went wrong:** `ssh -i ../votingapp.pem ubuntu@$(terraform output -raw web_public_ip)` failed with `Connection timed out`.
+
+**Why:** The `web_ssh` rule in `security.tf` had my IP (`/32`) as the source, but it still had `from_port = 8080` and `to_port = 8080`. I had copied the `web_result` rule and changed only the CIDR, not the ports. SSH uses port 22, so the security group dropped the connection.
+
+**How I found it:** I listed the real rules of the security group with the AWS CLI:
+
+    aws ec2 describe-security-group-rules --filters Name=group-id,Values=<group id> \
+      --query "SecurityGroupRules[].[IsEgress,FromPort,CidrIpv4]" --output table
+
+The table showed port 8080 from my `/32` and no rule for port 22.
+
+**How I fixed it:** I changed `from_port` and `to_port` of `web_ssh` to 22, ran `terraform plan` and `terraform apply`, and SSH worked.
+
+**What I learned:** when I copy a resource, I check every value that must change, not only the one I am thinking about. A timeout means the traffic never arrived (firewall, route or IP), while "Permission denied" means it arrived but the key was wrong. When Terraform and AWS disagree with my idea, I check the real resource with the AWS CLI.
