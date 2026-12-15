@@ -29,6 +29,7 @@ crash.log
 *.pem
 .secrets/
 .known_hosts
+ssh_config
 
 # Project 1: keys, secrets and local files never go to git
 .env

@@ -12,7 +12,7 @@ resource "aws_vpc" "main" {
   enable_dns_hostnames = true
 
   tags = {
-    Name    = "voting-app"
+    Name    = "votingapp"
     student = "mark"
   }
 }
@@ -21,7 +21,7 @@ resource "aws_internet_gateway" "igw" {
   vpc_id = aws_vpc.main.id
 
   tags = {
-    Name    = "voting-app"
+    Name    = "votingapp"
     student = "mark"
   }
 }
@@ -47,7 +47,7 @@ resource "aws_route_table" "public" {
   }
 
   tags = {
-    Name    = "voting-app-public"
+    Name    = "votingapp-public"
     student = "mark"
   }
 }

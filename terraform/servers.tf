@@ -27,3 +27,39 @@ resource "aws_instance" "web" {
   }
   depends_on = [aws_route_table_association.public]
 }
+
+resource "aws_instance" "data" {
+  ami                    = data.aws_ami.ubuntu.id
+  instance_type          = "t3.micro"
+  subnet_id              = aws_subnet.private[local.azs[0]].id
+  vpc_security_group_ids = [aws_security_group.data.id]
+  key_name               = aws_key_pair.votingapp.key_name
+
+  metadata_options {
+    http_tokens = "required"
+  }
+
+  tags = {
+    Name    = "data-server"
+    student = "mark"
+  }
+  depends_on = [aws_route_table_association.private, aws_nat_gateway.nat]
+}
+
+resource "aws_instance" "worker" {
+  ami                    = data.aws_ami.ubuntu.id
+  instance_type          = "t3.small"
+  subnet_id              = aws_subnet.private[local.azs[0]].id
+  vpc_security_group_ids = [aws_security_group.worker.id]
+  key_name               = aws_key_pair.votingapp.key_name
+
+  metadata_options {
+    http_tokens = "required"
+  }
+
+  tags = {
+    Name    = "worker-server"
+    student = "mark"
+  }
+  depends_on = [aws_route_table_association.private, aws_nat_gateway.nat]
+}

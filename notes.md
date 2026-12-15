@@ -122,7 +122,7 @@ I used `for_each` for the private subnets (and I plan to use it for the servers 
 
 ### Why I use `referenced_security_group_id`
 
-`referenced_security_group_id` is an argument of a security group rule (not a tag). It points at another security group, and the rule means: allow this traffic from any server that has that security group attached. For example, the data group allows port 6379 from the web group.
+`referenced_security_group_id` is an argument of a security group rule. It points at another security group, and the rule means: allow this traffic from any server that has that security group attached. For example, the data group allows port 6379 from the web group.
 
 Why I chose it instead of `cidr_ipv4` for traffic between my own servers:
 - Private IPs change after every destroy and rebuild, so rules with IPs would break. Rules that refer to a group keep working.
