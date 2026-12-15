@@ -1,3 +1,5 @@
+# Project 1: Day 1
+
 ## How everything communicates 
 
 How each app finfds the services that it depends on
@@ -92,3 +94,22 @@ The table showed port 8080 from my `/32` and no rule for port 22.
 **How I fixed it:** I changed `from_port` and `to_port` of `web_ssh` to 22, ran `terraform plan` and `terraform apply`, and SSH worked.
 
 **What I learned:** when I copy a resource, I check every value that must change, not only the one I am thinking about. A timeout means the traffic never arrived (firewall, route or IP), while "Permission denied" means it arrived but the key was wrong. When Terraform and AWS disagree with my idea, I check the real resource with the AWS CLI.
+
+# Day 2: Project 1
+
+## Choices made
+## Stretch goal: for_each in Terraform
+
+I used `for_each` for the private subnets (and I plan to use it for the servers later), so the stretch goal "use `for_each` over a map of servers instead of three copies of the same block" is started.
+
+**What I did:** The private subnets are one resource block with `for_each = toset(local.azs)`. Terraform creates one subnet for each availability zone name, for example `aws_subnet.private["us-east-1a"]` and `aws_subnet.private["us-east-1b"]`. The address of each subnet comes from `cidrsubnet(aws_vpc.main.cidr_block, 8, 10 + index(local.azs, each.key))`, which gives a different `/24` per zone.
+
+**Why I chose `for_each` and not `count`:**
+- **Stable keys.** Each subnet is identified by its zone name. If I remove one zone, Terraform only removes that subnet. With `count` the subnets are numbered 0, 1, 2, so removing one shifts the others and Terraform wants to destroy and recreate subnets I did not touch.
+- **Less copy and paste.** One block instead of one per zone, so fewer mistakes (yesterday I copied a rule and forgot to change the port).
+- **Easy to read in the plan and state.** The names show the zone, so I can see which subnet changes.
+- **Easy to grow.** Adding a third zone means changing one number in `local.azs`, not writing another block.
+- **Other resources can follow it.** A route table association can use `for_each = aws_subnet.private`, so every new subnet gets its association automatically.
+
+**Trade-off:** `for_each` needs a map or a set of strings, so I use `toset(...)`, and the keys must be known at plan time. It is slightly harder to read at first than `count`. For a single optional resource (like the NAT Gateway) I still use `count = var.enable_nat ? 1 : 0`, which is the simpler choice there.
+
