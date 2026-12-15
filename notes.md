@@ -113,3 +113,22 @@ I used `for_each` for the private subnets (and I plan to use it for the servers 
 
 **Trade-off:** `for_each` needs a map or a set of strings, so I use `toset(...)`, and the keys must be known at plan time. It is slightly harder to read at first than `count`. For a single optional resource (like the NAT Gateway) I still use `count = var.enable_nat ? 1 : 0`, which is the simpler choice there.
 
+## Security groups for the data-server and worker-server (`security.tf`)
+
+- I created two security groups, `votingapp-data` and `votingapp-worker`, and wrote each rule as its own resource.
+- data-server: ports 6379 (Redis) and 5432 (PostgreSQL) from the web and worker groups, port 22 only from the web group (the jump host), all outbound.
+- worker-server: no inbound except port 22 from the web group, all outbound. Nothing calls the worker, so it needs no open ports.
+- Outbound is open on both private servers so they can reach the internet through the NAT Gateway (for example `apt-get update`).
+
+### Why I use `referenced_security_group_id`
+
+`referenced_security_group_id` is an argument of a security group rule (not a tag). It points at another security group, and the rule means: allow this traffic from any server that has that security group attached. For example, the data group allows port 6379 from the web group.
+
+Why I chose it instead of `cidr_ipv4` for traffic between my own servers:
+- Private IPs change after every destroy and rebuild, so rules with IPs would break. Rules that refer to a group keep working.
+- It says what I mean (only the web servers can reach Redis), which is easier to read and to explain.
+- If I add another web server with the same group, it is allowed automatically.
+- It is tighter than a CIDR like `10.0.0.0/16`, which would let every machine in the VPC in.
+- The project requires it: rules point at other security groups, never at CIDR blocks.
+
+I use `cidr_ipv4` only for the outside world: `0.0.0.0/0` for ports 80 and 8080 on the web-server, and my own `/32` for SSH to the web-server. One rule uses either `referenced_security_group_id` or `cidr_ipv4`, not both.
