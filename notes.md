@@ -244,3 +244,13 @@ I rebooted each server with `sudo reboot` and checked that its services came bac
 Why it works: the worker, vote and result units have `WantedBy=multi-user.target` and `systemctl enable` was run, so systemd starts them at boot. `Restart=on-failure` also brings a service back if it crashes, for example when the database was not ready yet.
 
 Commands I used: `sudo reboot`, `systemctl is-enabled NAME`, `systemctl is-active NAME`, `journalctl -u NAME -b -n 10 --no-pager`, `ss -tlnp`.
+
+## Step: deploy.sh
+
+- `deploy.sh` deploys the whole app from the repository root after `terraform apply`. I run it with `read -rs DB_PASSWORD && export DB_PASSWORD`, then `./deploy.sh`.
+- It uses strict mode (`set -euo pipefail`) and an `ERR` trap that prints the failing line. All addresses come from `terraform output` (`web_public_ip`, `worker_private_ip`, `data_private_ip`, `vpc_cidr`), and it regenerates `ssh_config` and removes old host keys on every run.
+- Order: data tier first, then the worker, then the web server, with a health check after each tier (`redis-cli ping`, `pg_isready`, `systemctl is-active` and `Connected to db` in the worker journal, `curl` on ports 80 and 8080). The last checks run from my laptop, so they also prove the firewall. Any failing check ends in a non-zero exit.
+- It is idempotent: `apt-get install -y`, `mkdir -p`, `id -u ... ||` before `useradd`, `sed` that sets the same value again, `grep -qxF ... ||` before appending the `pg_hba.conf` line, `enable` and `restart`. Running it twice breaks nothing.
+- Every server gets the same code: `vote/`, `worker/` and `result/` are packed with `tar` and sent through the jump host to `/opt/src`.
+- The password goes through stdin into root-only files (`/etc/votingapp/*.env`, mode 600) and into PostgreSQL with `ALTER USER`. It is never in git, in a command line or in a process list.
+- Proof: `terraform destroy`, then `terraform apply`, then `./deploy.sh`, and the app worked without touching a server by hand.

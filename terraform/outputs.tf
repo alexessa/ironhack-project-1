@@ -13,3 +13,8 @@ output "data_private_ip" {
   description = "Private IP of the data-server"
   value       = aws_instance.data.private_ip
 }
+
+output "vpc_cidr" {
+  description = "CIDR range of the VPC"
+  value       = aws_vpc.main.cidr_block
+}
