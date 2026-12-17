@@ -1,0 +1,19 @@
+[Unit]
+Description=Voting app result
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=result
+Group=result
+WorkingDirectory=/opt/result
+Environment=PORT=8080
+Environment=PG_HOST=DATA_PRIVATE_IP
+Environment=PG_USER=postgres
+EnvironmentFile=/etc/votingapp/result.env
+ExecStart=/usr/bin/node /opt/result/server.js
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

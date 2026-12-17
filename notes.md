@@ -153,3 +153,94 @@ Redis listened on the private IP, but `redis-cli -h` from the web-server got `DE
 ## Database login decision
 
 I kept the user `postgres` and the database `postgres` (both apps default to them), but I replaced the weak default password with a strong one set interactively with `\password postgres`, so it is not in shell history or in git. The password is stored in a file outside the repository, and it will reach the services through a systemd `EnvironmentFile` that only the service user can read. A dedicated user and database (for example `voting` and `votes`) would be better, because the apps would not use the superuser, so I will mention it as an improvement.
+
+# Day 3: Project 1
+
+## Services by hand (what worked)
+
+Addresses come from `terraform output` and change after every rebuild (`data_private_ip`, `web_public_ip`).
+
+### data-server (private subnet)
+
+- Packages: `redis-server` and `postgresql`, after `sudo apt-get update`.
+- Redis: in `/etc/redis/redis.conf` set `bind 127.0.0.1 private_ip` and `protected-mode no`, then `sudo systemctl restart redis-server`. Check with `ss -tlnp | grep 6379`.
+- PostgreSQL: in `/etc/postgresql/16/main/postgresql.conf` set `listen_addresses = 'localhost,private_ip'`, and add `host all all vpc_cidr scram-sha-256` to `pg_hba.conf`, then `sudo systemctl restart postgresql`. Check with `ss -tlnp | grep 5432`.
+- Password: set interactively with `\password postgres` in `sudo -u postgres psql`, stored in a file outside the repository, never in git.
+
+### worker (worker-server, private subnet)
+
+- Needs the .NET 10 SDK (`net10.0`): `sudo apt-get install -y dotnet-sdk-10.0`.
+- Code: `git clone` of my public fork into `~/app`.
+- Variables: `REDIS_HOST`, `DB_HOST`, `DB_USERNAME`, `DB_PASSWORD`. `DB_NAME` defaults to `postgres`.
+- Run: `dotnet run -c Release` in `worker/`. Good output: `Connected to db`, then `Found redis`, with no "Waiting for redis".
+- Build uses a lot of memory. If it gets killed, resize the instance to `t3.medium`.
+
+### vote (web-server)
+
+- Packages: `python3-venv python3-pip git`.
+- Setup: `python3 -m venv venv`, then `venv/bin/pip install -r requirements.txt`.
+- Variable: `REDIS_HOST` (and `REDIS_PORT`, default 6379).
+- Run: `venv/bin/gunicorn app:app --bind 0.0.0.0:8000` for the test. `python app.py` fails because `PORT` arrives as text. Port 80 needs the capability `CAP_NET_BIND_SERVICE` in the systemd unit, not root.
+
+### result (web-server)
+
+- Packages: `nodejs npm` (Node 18 from Ubuntu is enough for Express 5), then `npm install --omit=dev` in `result/`.
+- Variables: `PG_HOST`, `PG_USER`, `PG_PASSWORD`. `PG_PORT` and `PG_DATABASE` use their defaults (5432 and `postgres`).
+- Default port is 4000, so run with `PORT=8080 node server.js`. 8080 needs no trick because it is above 1024.
+
+### Test
+
+- A vote cast with `curl -s -X POST -d "vote=a" localhost:8000/` shows on the result page `http://web_ip:8080` within a second or two.
+- Database check on the data-server: `sudo -u postgres psql -c "SELECT vote, count(*) FROM votes GROUP BY vote;"`.
+
+### Mistakes and fixes
+
+- Redis answered `DENIED` (protected mode): set `protected-mode no`, safe because the server is private and the security group allows only the web and worker groups.
+- The worker waited for Redis forever: after a rebuild the data-server had a new private IP and I still used the old one.
+- result did not load on 8080: its default port is 4000, so `PORT=8080` is needed.
+
+# Day 4: Project 1
+
+## worker as a systemd service
+
+- I published the worker as a release build into `/opt/worker` (`dotnet publish -c Release`, then copied), so the service does not compile on every start. It runs as `ExecStart=/usr/bin/dotnet /opt/worker/Worker.dll`.
+- It runs as its own system user `worker` (`useradd --system --no-create-home --shell /usr/sbin/nologin`), not as root.
+- The unit file `systemd/worker.service` in git has the placeholder `DATA_PRIVATE_IP` for the hosts. The real address is put in when the unit is installed, taken from `terraform output`, so no address or password is stored in git.
+- Settings: `Environment=` sets `REDIS_HOST`, `DB_HOST` and `DB_USERNAME`. The password `DB_PASSWORD` is in `/etc/votingapp/worker.env` with mode 600, owned by root, and loaded with `EnvironmentFile=`. systemd reads that file as root before it starts the service as `worker`, so other users cannot read the password.
+- `Restart=on-failure` restarts it if it crashes, and `WantedBy=multi-user.target` makes `systemctl enable` start it at boot.
+- Good output in `journalctl -u worker`: `Connecting to db: host=10.180.10.5 user=postgres database=postgres`, `Found redis at 10.180.10.5`, `Connecting to redis` and `Connected to db`, with no "Waiting for redis".
+
+### Mistake and fix
+
+The journal kept saying `Waiting for redis`. The unit file still had the placeholder text `NEW_DATA_IP` in `REDIS_HOST` and `DB_HOST`, because I copied the command with the stand-in instead of the real address, so the host name did not exist. I replaced it with the real data-server IP from `terraform output -raw data_private_ip` using `sed`, ran `daemon-reload` and `restart`, and the worker connected. `deploy.sh` must do this replacement itself so nobody types it by hand.
+
+## result as a systemd service (web-server)
+
+- I copied the app with its packages into `/opt/result` (`npm install --omit=dev` in the clone, then `cp -r`). It runs as `ExecStart=/usr/bin/node /opt/result/server.js` under its own system user `result` (`useradd --system --no-create-home --shell /usr/sbin/nologin`), not as root.
+- `systemd/result.service` in git has the placeholder `DATA_PRIVATE_IP`. The real address is put in with `sed` when I install the unit, taken from `terraform output -raw data_private_ip`, and I check it with `grep` before `daemon-reload`.
+- Settings: `Environment=` sets `PORT=8080`, `PG_HOST` and `PG_USER`. The password `PG_PASSWORD` is in `/etc/votingapp/result.env` with mode 600, owned by root, and loaded with `EnvironmentFile=`, so it is not in git and other users cannot read it. `PG_PORT` and `PG_DATABASE` use their defaults (5432 and `postgres`).
+- `PORT=8080` is needed because result's default port is 4000. 8080 needs no trick because ports above 1024 are open to normal users.
+- `Restart=on-failure` restarts it after a crash, and `systemctl enable --now result` makes it start at boot.
+- Good output in `journalctl -u result`: `Connecting to db: host=10.180.10.5 port=5432 user=postgres database=postgres`, `App running on port 8080` and `Connected to db`. The page works at `http://web_ip:8080`.
+
+## vote as a systemd service on port 80
+
+- The code and its virtual environment are in `/opt/vote` (created by root, so the service user cannot change its own code). It runs as the system user `vote` with `/opt/vote/venv/bin/gunicorn app:app --bind 0.0.0.0:80`.
+- Port 80 is below 1024, so a normal user cannot use it. I did not run it as root. The unit has `AmbientCapabilities=CAP_NET_BIND_SERVICE` and `CapabilityBoundingSet=CAP_NET_BIND_SERVICE`, which give the process only that one permission.
+- `REDIS_HOST` is set in the unit (placeholder `DATA_PRIVATE_IP` in git, real address from `terraform output` at install). Vote has no database password, so it needs no `EnvironmentFile`.
+- `curl -s -o /dev/null -w "%{http_code}\n" localhost:80` returned `200`.
+- Gunicorn logged `Control server error: Permission denied: '/home/vote'` because the user has no home folder. It does not affect the app, and I fix it by disabling or moving the control socket.
+- I fixed the gunicorn control socket error by adding --no-control-socket to ExecStart, because the user has no home folder and I do not use the control interface.
+
+## Step: reboot test
+
+I rebooted each server with `sudo reboot` and checked that its services came back by themselves, without me starting anything. A normal reboot keeps the IP addresses, so `ssh_config` stayed valid.
+
+- worker-server: `systemctl is-enabled worker` says `enabled`, `systemctl is-active worker` says `active`, and `journalctl -u worker -b` shows `Connected to db` (`-b` shows only the logs since this boot).
+- web-server: `systemctl is-active vote result` says `active` for both. The vote page on port 80 and the result page on port 8080 load again in the browser.
+- data-server: `systemctl is-active redis-server postgresql` says `active` for both, and `ss -tlnp | grep -E "6379|5432"` shows them still listening on the private IP. The settings are in the config files, so they survive a reboot, and apt enables both services when it installs them.
+- Full trip: after the reboots I cast a vote on the vote page and the result page counted it.
+
+Why it works: the worker, vote and result units have `WantedBy=multi-user.target` and `systemctl enable` was run, so systemd starts them at boot. `Restart=on-failure` also brings a service back if it crashes, for example when the database was not ready yet.
+
+Commands I used: `sudo reboot`, `systemctl is-enabled NAME`, `systemctl is-active NAME`, `journalctl -u NAME -b -n 10 --no-pager`, `ss -tlnp`.

@@ -1,0 +1,18 @@
+[Unit]
+Description=Voting app vote
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=vote
+Group=vote
+WorkingDirectory=/opt/vote
+Environment=REDIS_HOST=DATA_PRIVATE_IP
+ExecStart=/opt/vote/venv/bin/gunicorn app:app --bind 0.0.0.0:80 --no-control-socket
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,19 @@
+[Unit]
+Description=Voting app worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=worker
+Group=worker
+WorkingDirectory=/opt/worker
+Environment=REDIS_HOST=DATA_PRIVATE_IP
+Environment=DB_HOST=DATA_PRIVATE_IP
+Environment=DB_USERNAME=postgres
+EnvironmentFile=/etc/votingapp/worker.env
+ExecStart=/usr/bin/dotnet /opt/worker/Worker.dll
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
