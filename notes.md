@@ -232,7 +232,7 @@ The journal kept saying `Waiting for redis`. The unit file still had the placeho
 - Gunicorn logged `Control server error: Permission denied: '/home/vote'` because the user has no home folder. It does not affect the app, and I fix it by disabling or moving the control socket.
 - I fixed the gunicorn control socket error by adding --no-control-socket to ExecStart, because the user has no home folder and I do not use the control interface.
 
-## Step: reboot test
+## reboot test
 
 I rebooted each server with `sudo reboot` and checked that its services came back by themselves, without me starting anything. A normal reboot keeps the IP addresses, so `ssh_config` stayed valid.
 
@@ -245,7 +245,7 @@ Why it works: the worker, vote and result units have `WantedBy=multi-user.target
 
 Commands I used: `sudo reboot`, `systemctl is-enabled NAME`, `systemctl is-active NAME`, `journalctl -u NAME -b -n 10 --no-pager`, `ss -tlnp`.
 
-## Step: deploy.sh
+## deploy.sh
 
 - `deploy.sh` deploys the whole app from the repository root after `terraform apply`. I run it with `read -rs DB_PASSWORD && export DB_PASSWORD`, then `./deploy.sh`.
 - It uses strict mode (`set -euo pipefail`) and an `ERR` trap that prints the failing line. All addresses come from `terraform output` (`web_public_ip`, `worker_private_ip`, `data_private_ip`, `vpc_cidr`), and it regenerates `ssh_config` and removes old host keys on every run.
