@@ -1,34 +1,12 @@
-# Project 1: the Voting App on three AWS servers
-
-This is the repository of Project 1 of the Ironhack DevOps and Cloud Engineering bootcamp. **Fork it and work in your fork.** The brief, with everything you must build, is in the course.
-
-## What is here
-
-| Path | What it is |
-|------|------------|
-| `vote/`, `worker/`, `result/` | The application: five services in three languages (Redis and PostgreSQL are the other two). **You may not change this code.** You configure it from the outside |
-| `terraform/` | Your infrastructure. `providers.tf` and `variables.tf` are given because the teardown proof relies on them. The other files are yours |
-| `deploy.sh` | Your deployment script. It only has a few lines of advice |
-| `systemd/` | Your unit files, one per service |
-| `verify-teardown.sh` | After your `terraform destroy`, it proves nothing that bills is left in AWS |
-| `.lab/handle.sh` | Prints your handle (your IAM user name in lowercase). Terraform and the teardown proof use it. **Do not delete it** |
-
-## Your own README
-
 # Voting App on Three Servers
 
-The Example Voting App (vote, worker, result, Redis, PostgreSQL) running on three AWS servers.
+This Voting App that works via picking between option A or B(in this case, Cat or Dog) runs on three AWS servers.
 The network and the servers are built with Terraform, every service runs under systemd, and one
 script (`deploy.sh`) deploys everything. A vote travels across all three servers.
 
 ```
 browser -> vote (80) -> Redis (6379) -> worker -> PostgreSQL (5432) -> result (8080) -> browser
 ```
-
-## Team
-
-- Name: Mark Jeremy Essa (worked alone)
-- Handle: `YOUR_HANDLE` (from `.lab/handle.sh`, used in tags and in the names that exist once in the account)
 
 ## Architecture
 
