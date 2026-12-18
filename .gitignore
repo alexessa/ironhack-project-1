@@ -36,3 +36,4 @@ ssh_config
 *.env
 
 *.pass
+*.old
